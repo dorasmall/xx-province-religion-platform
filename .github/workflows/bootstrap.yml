@@ -1,0 +1,80 @@
+name: Restore source and bootstrap Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/bootstrap.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: bootstrap-pages
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Restore archived source
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/xx-recovered
+          mkdir -p /tmp/xx-recovered
+          cat bootstrap/part-00 bootstrap/part-01 bootstrap/part-02 bootstrap/part-03 bootstrap/part-04 bootstrap/part-05 bootstrap/part-06 bootstrap/part-07 bootstrap/part-08 > /tmp/xx-original.b64
+          base64 -d /tmp/xx-original.b64 > /tmp/xx-original.tar.xz
+          set +e
+          xz -dc /tmp/xx-original.tar.xz > /tmp/xx-original.tar
+          tar -xf /tmp/xx-original.tar -C /tmp/xx-recovered
+          set -e
+          cat bootstrap/remainder-00 bootstrap/remainder-01 bootstrap/remainder-02 bootstrap/remainder-03 bootstrap/remainder-04 bootstrap/remainder-05 > /tmp/xx-remainder.b64
+          base64 -d /tmp/xx-remainder.b64 > /tmp/xx-remainder.tar.xz
+          xz -t /tmp/xx-remainder.tar.xz
+          tar -xJf /tmp/xx-remainder.tar.xz -C /tmp/xx-recovered
+          for file in package.json package-lock.json src/App.tsx src/types.ts src/pages/Rituals.tsx src/pages/Reports.tsx public/heritage-asset/asset.mjs .github/workflows/pages.yml; do
+            test -s "/tmp/xx-recovered/$file"
+          done
+          cp -a /tmp/xx-recovered/. .
+          rm -rf bootstrap
+          rm -f .github/workflows/bootstrap.yml BOOTSTRAP_PAGES.yml
+          git status --short
+      - name: Commit complete source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "feat: publish XX province demo source"
+          git push origin main
+
+  deploy:
+    needs: restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
